@@ -1,0 +1,361 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ultra Web Privacy Awareness Demo</title>
+  <style>
+    body{font-family:system-ui;max-width:1100px;margin:24px auto;padding:0 16px;line-height:1.7}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+    button{padding:10px 14px;border-radius:10px;border:1px solid #111;background:#fff;cursor:pointer}
+    pre{white-space:pre-wrap;word-break:break-word;background:#f4f4f4;padding:14px;border-radius:12px}
+    .box{border:1px solid #ddd;border-radius:12px;padding:14px;margin:14px 0}
+    .muted{color:#555}
+  </style>
+</head>
+<body>
+  <h1>Ultra Web Privacy Awareness Demo</h1>
+  <p class="muted">
+    This page demonstrates what a website can learn from your browser. Some data is available without permission,
+    while GPS/camera/microphone/motion require explicit permission prompts.
+  </p>
+
+  <div class="box">
+    <div class="row">
+      <button onclick="collectAll()">Collect (No Permissions)</button>
+      <button onclick="fetchIP()">Get IP + City (Approx)</button>
+      <button onclick="requestGPS()">Request GPS</button>
+      <button onclick="requestCameraMic()">Request Camera + Mic</button>
+      <button onclick="requestMotion()">Request Motion/Orientation (iOS)</button>
+      <button onclick="clearOut()">Clear</button>
+    </div>
+  </div>
+
+  <div class="box">
+    <h3>Output</h3>
+    <pre id="out">{}</pre>
+  </div>
+
+<script>
+const outEl = document.getElementById("out");
+const OUT = {};
+
+// ---------- Helpers ----------
+function setOut(key, value){
+  OUT[key] = value;
+  outEl.textContent = JSON.stringify(OUT, null, 2);
+}
+function errOut(key, e){
+  setOut(key, { error: String(e && e.message ? e.message : e) });
+}
+function safe(v){ return (v === undefined ? null : v); }
+
+function detectDeviceAndOS(){
+  const ua = navigator.userAgent;
+  let device = "Unknown";
+  let os = "Unknown";
+
+  if (/iPhone/i.test(ua)) { device = "iPhone"; os = "iOS"; }
+  else if (/iPad/i.test(ua)) { device = "iPad"; os = "iPadOS"; }
+  else if (/Android/i.test(ua)) { device = "Android Device"; os = "Android"; }
+  else if (/Windows NT/i.test(ua)) { device = "PC"; os = "Windows"; }
+  else if (/Macintosh/i.test(ua)) { device = "Mac"; os = "macOS"; }
+  else if (/Linux/i.test(ua)) { device = "Linux"; os = "Linux"; }
+
+  return { device, os };
+}
+
+function detectBrowser(){
+  const ua = navigator.userAgent;
+  // Note: UA detection is imperfect; for demo only.
+  if (ua.includes("Edg/")) return "Edge";
+  if (ua.includes("OPR/")) return "Opera";
+  if (ua.includes("Chrome") && !ua.includes("Edg/") && !ua.includes("OPR/")) return "Chrome";
+  if (ua.includes("Safari") && !ua.includes("Chrome")) return "Safari";
+  if (ua.includes("Firefox")) return "Firefox";
+  return "Unknown";
+}
+
+function getWebGLInfo(){
+  try {
+    const canvas = document.createElement("canvas");
+    const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+    if (!gl) return { supported: false };
+
+    const info = { supported: true };
+    // This extension may be unavailable on some browsers
+    const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+    if (debugInfo) {
+      info.vendor = gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL);
+      info.renderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+    } else {
+      info.vendor = null;
+      info.renderer = null;
+    }
+    info.version = gl.getParameter(gl.VERSION);
+    info.shadingLanguageVersion = gl.getParameter(gl.SHADING_LANGUAGE_VERSION);
+    return info;
+  } catch (e) {
+    return { supported: false, error: String(e) };
+  }
+}
+
+async function getStorageEstimate(){
+  try {
+    if (navigator.storage && navigator.storage.estimate) {
+      const est = await navigator.storage.estimate();
+      return {
+        quota_bytes: safe(est.quota),
+        usage_bytes: safe(est.usage)
+      };
+    }
+    return { supported: false };
+  } catch (e) {
+    return { supported: false, error: String(e) };
+  }
+}
+
+function getConnectionInfo(){
+  const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  if (!c) return { supported: false };
+  return {
+    supported: true,
+    effectiveType: safe(c.effectiveType),
+    downlink: safe(c.downlink),
+    rtt: safe(c.rtt),
+    saveData: safe(c.saveData)
+  };
+}
+
+function getTouchInfo(){
+  return {
+    maxTouchPoints: safe(navigator.maxTouchPoints),
+    touchSupported: ("ontouchstart" in window) || (navigator.maxTouchPoints > 0)
+  };
+}
+
+// ---------- No-permission collection ----------
+async function collectAll(){
+  try {
+    const { device, os } = detectDeviceAndOS();
+
+    setOut("basic", {
+      device,
+      os,
+      browser: detectBrowser(),
+      userAgent: navigator.userAgent,
+      platform: safe(navigator.platform),
+      language: safe(navigator.language),
+      languages: safe(navigator.languages),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      cookieEnabled: safe(navigator.cookieEnabled),
+      doNotTrack: safe(navigator.doNotTrack),
+      online: safe(navigator.onLine),
+      hardwareConcurrency: safe(navigator.hardwareConcurrency),
+      deviceMemoryGB: safe(navigator.deviceMemory)
+    });
+
+    setOut("screen", {
+      width: screen.width,
+      height: screen.height,
+      availWidth: screen.availWidth,
+      availHeight: screen.availHeight,
+      colorDepth: screen.colorDepth,
+      pixelRatio: window.devicePixelRatio
+    });
+
+    setOut("touch", getTouchInfo());
+    setOut("connection", getConnectionInfo());
+    setOut("webgl", getWebGLInfo());
+    setOut("storage_estimate", await getStorageEstimate());
+
+    // Permissions state (where supported)
+    if (navigator.permissions && navigator.permissions.query) {
+      const names = ["geolocation", "camera", "microphone"];
+      const states = {};
+      for (const n of names) {
+        try {
+          const s = await navigator.permissions.query({ name: n });
+          states[n] = s.state; // granted/denied/prompt
+        } catch {
+          states[n] = "unsupported";
+        }
+      }
+      setOut("permission_states", states);
+    } else {
+      setOut("permission_states", { supported: false });
+    }
+
+    setOut("note", {
+      ip_city: "Requires calling a public IP lookup API (button: Get IP + City).",
+      gps: "Requires user permission prompt (button: Request GPS).",
+      camera_mic: "Requires user permission prompt (button: Request Camera + Mic).",
+      motion: "On iOS requires explicit permission (button: Request Motion/Orientation)."
+    });
+
+  } catch (e) {
+    errOut("collectAll_error", e);
+  }
+}
+
+// ---------- IP + City (approx from IP) ----------
+async function fetchIP(){
+  try{
+    // Public API (approx geolocation by IP). VPN will change results.
+    const res = await fetch("https://ipapi.co/json/");
+    const j = await res.json();
+
+    setOut("ip_geo_approx", {
+      ip: j.ip,
+      city: j.city,
+      region: j.region,
+      country: j.country_name,
+      isp: j.org,
+      asn: j.asn,
+      postal: j.postal,
+      latitude: j.latitude,
+      longitude: j.longitude,
+      note: "Approximate location from IP (NOT GPS)."
+    });
+  } catch(e){
+    errOut("ip_geo_approx", e);
+  }
+}
+
+// ---------- GPS (precise) ----------
+function requestGPS(){
+  try{
+    if (!navigator.geolocation) {
+      setOut("gps", { supported: false });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setOut("gps", {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy_meters: pos.coords.accuracy,
+          altitude: safe(pos.coords.altitude),
+          heading: safe(pos.coords.heading),
+          speed: safe(pos.coords.speed),
+          timestamp: pos.timestamp
+        });
+      },
+      (err) => {
+        setOut("gps", { error: err.message, code: err.code });
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  } catch(e){
+    errOut("gps", e);
+  }
+}
+
+// ---------- Camera + Microphone ----------
+async function requestCameraMic(){
+  try{
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setOut("camera_mic", { supported: false });
+      return;
+    }
+
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+
+    // Enumerate devices (labels may require permission and may still be blank on some browsers)
+    let devices = [];
+    if (navigator.mediaDevices.enumerateDevices) {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      devices = list.map(d => ({
+        kind: d.kind,
+        label: d.label || null,
+        deviceId_present: !!d.deviceId
+      }));
+    }
+
+    // Stop tracks immediately (demo only)
+    stream.getTracks().forEach(t => t.stop());
+
+    setOut("camera_mic", {
+      granted: true,
+      devices
+    });
+  } catch(e){
+    setOut("camera_mic", { granted: false, error: String(e && e.message ? e.message : e) });
+  }
+}
+
+// ---------- Motion/Orientation (iOS requires permission) ----------
+function requestMotion(){
+  try{
+    // iOS 13+ requires explicit permission for motion sensors
+    const needPerm = (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function");
+
+    const startListening = () => {
+      let got = { motion: null, orientation: null };
+
+      const onMotion = (e) => {
+        got.motion = {
+          acceleration: e.acceleration ? {
+            x: safe(e.acceleration.x), y: safe(e.acceleration.y), z: safe(e.acceleration.z)
+          } : null,
+          accelerationIncludingGravity: e.accelerationIncludingGravity ? {
+            x: safe(e.accelerationIncludingGravity.x),
+            y: safe(e.accelerationIncludingGravity.y),
+            z: safe(e.accelerationIncludingGravity.z)
+          } : null,
+          rotationRate: e.rotationRate ? {
+            alpha: safe(e.rotationRate.alpha),
+            beta: safe(e.rotationRate.beta),
+            gamma: safe(e.rotationRate.gamma)
+          } : null,
+          interval: safe(e.interval)
+        };
+        setOut("motion_orientation", got);
+      };
+
+      const onOrient = (e) => {
+        got.orientation = {
+          alpha: safe(e.alpha),
+          beta: safe(e.beta),
+          gamma: safe(e.gamma),
+          absolute: safe(e.absolute)
+        };
+        setOut("motion_orientation", got);
+      };
+
+      window.addEventListener("devicemotion", onMotion, { passive: true });
+      window.addEventListener("deviceorientation", onOrient, { passive: true });
+
+      setOut("motion_orientation", { listening: true, note: "Move/rotate the phone to see values update." });
+
+      // Auto-stop after 10 seconds to keep demo clean
+      setTimeout(() => {
+        window.removeEventListener("devicemotion", onMotion);
+        window.removeEventListener("deviceorientation", onOrient);
+        setOut("motion_orientation", { stopped: true, last: got });
+      }, 10000);
+    };
+
+    if (needPerm) {
+      DeviceMotionEvent.requestPermission().then(state => {
+        if (state === "granted") startListening();
+        else setOut("motion_orientation", { granted: false, state });
+      }).catch(e => errOut("motion_orientation", e));
+    } else {
+      // Non-iOS or older iOS
+      startListening();
+    }
+
+  } catch(e){
+    errOut("motion_orientation", e);
+  }
+}
+
+function clearOut(){
+  for (const k of Object.keys(OUT)) delete OUT[k];
+  outEl.textContent = "{}";
+}
+</script>
+
+</body>
+</html>
